@@ -7,7 +7,7 @@ export const PARTICIPANTS: readonly string[] = [
   "김기분",
   "박정주",
   "진현정",
-  "이윤진",
+  "차종만",
   "이태규",
   "지형준",
   "김재희",

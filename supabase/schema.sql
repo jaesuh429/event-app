@@ -16,7 +16,7 @@ values
   (4, '김기분', null, null, null),
   (5, '박정주', null, null, null),
   (6, '진현정', null, null, null),
-  (7, '이윤진', null, null, null),
+  (7, '차종만', null, null, null),
   (8, '이태규', null, null, null),
   (9, '지형준', null, null, null),
   (10, '김재희', null, null, null)

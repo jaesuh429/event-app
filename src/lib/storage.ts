@@ -88,7 +88,7 @@ function isMissingSchemaError(
 function mapOrderRow(row: DbDrinkOrderRow): DrinkOrder {
   return {
     participantId: row.participant_id,
-    name: row.name,
+    name: PARTICIPANTS[row.participant_id - 1] ?? row.name,
     drink: row.drink ?? null,
     temperature: row.temperature ?? null,
     updatedAt: row.updated_at ?? null,
