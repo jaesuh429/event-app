@@ -7,6 +7,7 @@ import {
   Coffee,
   Flame,
   Lock,
+  RotateCcw,
   Snowflake,
   UserCheck,
   X,
@@ -40,6 +41,11 @@ export default function DrinkPreorderTab({
   const [selectedTemp, setSelectedTemp] = useState<Temperature | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isResetModalOpen, setIsResetModalOpen] = useState(false);
+  const [resetPassword, setResetPassword] = useState("");
+  const [isResetting, setIsResetting] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [resetSuccessMessage, setResetSuccessMessage] = useState<string | null>(null);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -216,6 +222,64 @@ export default function DrinkPreorderTab({
 
   const iceOnlySelected = isIceOnlyMenu(selectedDrink);
 
+  const openResetModal = () => {
+    setResetPassword("");
+    setResetError(null);
+    setIsResetModalOpen(true);
+  };
+
+  const closeResetModal = () => {
+    if (isResetting) return;
+    setIsResetModalOpen(false);
+    setResetPassword("");
+    setResetError(null);
+  };
+
+  const handleResetOrders = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (isResetting) return;
+
+    if (!resetPassword.trim()) {
+      setResetError("비밀번호를 입력해 주세요.");
+      return;
+    }
+
+    setIsResetting(true);
+    setResetError(null);
+
+    try {
+      const response = await fetch("/api/orders/reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: resetPassword.trim() }),
+      });
+
+      const data = (await response.json()) as {
+        orders?: DrinkOrder[];
+        error?: string;
+      };
+
+      if (!response.ok || !data.orders) {
+        setResetError(data.error ?? "음료 주문 리셋에 실패했습니다.");
+        return;
+      }
+
+      if (typeof window !== "undefined") {
+        window.localStorage.removeItem(MY_PARTICIPANT_KEY);
+      }
+      setMyParticipantId(null);
+      setDuplicateNotice(null);
+      onOrdersUpdated(data.orders);
+      setIsResetModalOpen(false);
+      setResetPassword("");
+      setResetSuccessMessage("모든 음료 주문 내역이 초기화되었습니다.");
+    } catch {
+      setResetError("네트워크 오류가 발생했습니다. 다시 시도해 주세요.");
+    } finally {
+      setIsResetting(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       {/* 상단 집계표 */}
@@ -332,6 +396,20 @@ export default function DrinkPreorderTab({
               </tr>
             </tfoot>
           </table>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs font-medium text-[#2F5D46]">
+            {resetSuccessMessage ?? ""}
+          </p>
+          <button
+            type="button"
+            onClick={openResetModal}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#DDD2C0] bg-[#FAF6EE] px-3 py-1.5 text-xs font-semibold text-[#63594D] transition-colors hover:border-rose-300 hover:bg-rose-50 hover:text-red-600"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            음료주문 리셋
+          </button>
         </div>
       </section>
 
@@ -631,6 +709,92 @@ export default function DrinkPreorderTab({
                 {isSaving ? "저장 중..." : "저장하기"}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* 음료주문 리셋 비밀번호 모달 */}
+      {isResetModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-0 backdrop-blur-[1px] sm:items-center sm:p-4"
+          onClick={closeResetModal}
+        >
+          <div
+            className="w-full max-w-sm rounded-t-3xl border border-[#E3D9C8] bg-[#FAF7F0] p-5 shadow-xl sm:rounded-3xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-rose-100 text-red-600">
+                  <RotateCcw className="h-4 w-4" />
+                </span>
+                <h3 className="text-base font-bold text-[#2C2822]">
+                  음료주문 전체 리셋
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={closeResetModal}
+                aria-label="닫기"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-[#EDE6D8] text-[#5D5449] hover:bg-[#E2D8C6]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <p className="text-xs leading-relaxed text-[#665C50]">
+              모든 참가자(10명)의 음료 주문 내역이{" "}
+              <span className="font-semibold text-[#2C2822]">미선택</span>으로
+              초기화됩니다. 계속하려면 관리자 비밀번호를 입력해 주세요.
+            </p>
+
+            <form onSubmit={handleResetOrders} className="mt-4 space-y-3">
+              <div>
+                <label
+                  htmlFor="reset-pin-input"
+                  className="mb-1 block text-xs font-semibold text-[#5D5449]"
+                >
+                  비밀번호
+                </label>
+                <input
+                  id="reset-pin-input"
+                  type="password"
+                  inputMode="numeric"
+                  autoFocus
+                  value={resetPassword}
+                  onChange={(e) => {
+                    setResetPassword(e.target.value);
+                    setResetError(null);
+                  }}
+                  placeholder="비밀번호 입력"
+                  className="w-full rounded-xl border border-[#DDD2C0] bg-white px-3 py-2.5 text-sm text-[#2C2822] placeholder:text-[#B4A999] focus:border-[#2F5D46] focus:outline-none"
+                />
+              </div>
+
+              {resetError && (
+                <p className="rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-600">
+                  {resetError}
+                </p>
+              )}
+
+              <div className="flex gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={closeResetModal}
+                  disabled={isResetting}
+                  className="flex-1 rounded-xl border border-[#DDD2C0] bg-white py-2.5 text-sm font-semibold text-[#5D5449] hover:bg-[#F2ECE0]"
+                >
+                  취소
+                </button>
+                <button
+                  type="submit"
+                  disabled={isResetting}
+                  className="flex-1 rounded-xl bg-red-600 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-red-700 disabled:opacity-60"
+                >
+                  {isResetting ? "리셋 중..." : "리셋하기"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

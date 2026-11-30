@@ -181,6 +181,24 @@ export async function updateOrder(
   return fetchOrders();
 }
 
+export async function resetAllOrders(): Promise<DrinkOrder[]> {
+  const supabase = getSupabaseClient();
+  const resetRows = PARTICIPANTS.map((name, index) => ({
+    participant_id: index + 1,
+    name,
+    drink: null,
+    temperature: null,
+    updated_at: null,
+  }));
+
+  const { error } = await supabase
+    .from("drink_orders")
+    .upsert(resetRows, { onConflict: "participant_id" });
+
+  if (error) throw error;
+  return fetchOrders();
+}
+
 export async function fetchPhotos(): Promise<PhotoEntry[]> {
   const supabase = getSupabaseClient();
   const { data, error } = await supabase
