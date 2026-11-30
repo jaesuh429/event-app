@@ -1,6 +1,13 @@
 import { PARTICIPANTS } from "./constants";
+import type { PreparedPhotoFile } from "./photo-upload";
 import { getSupabaseClient, PHOTOS_BUCKET } from "./supabase";
-import type { DrinkOrder, MoimData, PhotoEntry, Temperature } from "./types";
+import type {
+  DrinkOrder,
+  MoimData,
+  PhotoEntry,
+  PhotoMediaItem,
+  Temperature,
+} from "./types";
 
 interface DbDrinkOrderRow {
   participant_id: number;
@@ -34,6 +41,29 @@ function createDefaultOrders(): DrinkOrder[] {
   }));
 }
 
+function parseStringList(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      if (Array.isArray(parsed)) {
+        return parsed.filter(
+          (item): item is string => typeof item === "string" && item.length > 0
+        );
+      }
+    } catch {
+      // fall back to single string
+    }
+  }
+  return [raw];
+}
+
+function serializeStringList(items: string[]): string {
+  if (items.length === 1) return items[0];
+  return JSON.stringify(items);
+}
+
 export function sortPhotos(photos: PhotoEntry[]): PhotoEntry[] {
   return [...photos].sort((a, b) => {
     const diff = b.likedBy.length - a.likedBy.length;
@@ -42,7 +72,9 @@ export function sortPhotos(photos: PhotoEntry[]): PhotoEntry[] {
   });
 }
 
-function isMissingSchemaError(error: { code?: string; message?: string } | null): boolean {
+function isMissingSchemaError(
+  error: { code?: string; message?: string } | null
+): boolean {
   if (!error) return false;
   const msg = error.message ?? "";
   return (
@@ -64,12 +96,20 @@ function mapOrderRow(row: DbDrinkOrderRow): DrinkOrder {
 }
 
 function mapPhotoRow(row: DbPhotoRow): PhotoEntry {
+  const urls = parseStringList(row.image_url);
+  const paths = parseStringList(row.storage_path);
+  const images: PhotoMediaItem[] = urls.map((url, idx) => ({
+    url,
+    storagePath: paths[idx] ?? "",
+  }));
+
   return {
     id: row.id,
     authorName: row.author_name,
     caption: row.caption,
-    imageUrl: row.image_url,
-    storagePath: row.storage_path,
+    imageUrl: urls[0] ?? "",
+    storagePath: paths[0] ?? "",
+    images,
     likedBy: (row.photo_likes ?? []).map((like) => like.voter_id),
     createdAt: row.created_at,
   };
@@ -173,35 +213,64 @@ export async function readMoimData(): Promise<MoimData> {
   }
 }
 
-export async function uploadPhotoToSupabase(params: {
+async function uploadFilesToBucket(
+  files: PreparedPhotoFile[]
+): Promise<PhotoMediaItem[]> {
+  const supabase = getSupabaseClient();
+  const uploaded: PhotoMediaItem[] = [];
+
+  try {
+    for (const file of files) {
+      const { error: uploadError } = await supabase.storage
+        .from(PHOTOS_BUCKET)
+        .upload(file.storagePath, file.buffer, {
+          contentType: file.contentType,
+          upsert: false,
+        });
+
+      if (uploadError) throw uploadError;
+
+      const { data: publicUrlData } = supabase.storage
+        .from(PHOTOS_BUCKET)
+        .getPublicUrl(file.storagePath);
+
+      uploaded.push({
+        url: publicUrlData.publicUrl,
+        storagePath: file.storagePath,
+      });
+    }
+    return uploaded;
+  } catch (error) {
+    if (uploaded.length > 0) {
+      await supabase.storage
+        .from(PHOTOS_BUCKET)
+        .remove(uploaded.map((item) => item.storagePath))
+        .catch(() => undefined);
+    }
+    throw error;
+  }
+}
+
+export async function uploadPhotosToSupabase(params: {
   authorName: string;
   caption: string;
-  storagePath: string;
-  buffer: Buffer;
-  contentType: string;
+  files: PreparedPhotoFile[];
 }): Promise<{ photo: PhotoEntry; photos: PhotoEntry[] }> {
   const supabase = getSupabaseClient();
+  const uploaded = await uploadFilesToBucket(params.files);
 
-  const { error: uploadError } = await supabase.storage
-    .from(PHOTOS_BUCKET)
-    .upload(params.storagePath, params.buffer, {
-      contentType: params.contentType,
-      upsert: false,
-    });
-
-  if (uploadError) throw uploadError;
-
-  const { data: publicUrlData } = supabase.storage
-    .from(PHOTOS_BUCKET)
-    .getPublicUrl(params.storagePath);
+  const imageUrlValue = serializeStringList(uploaded.map((item) => item.url));
+  const storagePathValue = serializeStringList(
+    uploaded.map((item) => item.storagePath)
+  );
 
   const { data: inserted, error: insertError } = await supabase
     .from("photos")
     .insert({
       author_name: params.authorName,
       caption: params.caption,
-      image_url: publicUrlData.publicUrl,
-      storage_path: params.storagePath,
+      image_url: imageUrlValue,
+      storage_path: storagePathValue,
     })
     .select("id, author_name, caption, image_url, storage_path, created_at")
     .single();
@@ -209,7 +278,7 @@ export async function uploadPhotoToSupabase(params: {
   if (insertError) {
     await supabase.storage
       .from(PHOTOS_BUCKET)
-      .remove([params.storagePath])
+      .remove(uploaded.map((item) => item.storagePath))
       .catch(() => undefined);
     throw insertError;
   }
@@ -218,6 +287,84 @@ export async function uploadPhotoToSupabase(params: {
   const photo = mapPhotoRow({ ...row, photo_likes: [] });
   const photos = await fetchPhotos();
   return { photo, photos };
+}
+
+export async function updatePhotoInSupabase(params: {
+  photoId: string;
+  authorName: string;
+  caption: string;
+  keptStoragePaths: string[];
+  newFiles: PreparedPhotoFile[];
+}): Promise<PhotoEntry[] | null> {
+  const supabase = getSupabaseClient();
+
+  const { data: existing, error: findError } = await supabase
+    .from("photos")
+    .select("id, image_url, storage_path")
+    .eq("id", params.photoId)
+    .maybeSingle();
+
+  if (findError) throw findError;
+  if (!existing) return null;
+
+  const oldUrls = parseStringList(existing.image_url);
+  const oldPaths = parseStringList(existing.storage_path);
+  const oldItems: PhotoMediaItem[] = oldUrls.map((url, idx) => ({
+    url,
+    storagePath: oldPaths[idx] ?? "",
+  }));
+
+  const keptSet = new Set(params.keptStoragePaths);
+  const keptItems = oldItems.filter((item) =>
+    item.storagePath ? keptSet.has(item.storagePath) : keptSet.has(item.url)
+  );
+  const removedPaths = oldItems
+    .filter((item) =>
+      item.storagePath
+        ? !keptSet.has(item.storagePath)
+        : !keptSet.has(item.url)
+    )
+    .map((item) => item.storagePath)
+    .filter(Boolean);
+
+  const newlyUploaded =
+    params.newFiles.length > 0 ? await uploadFilesToBucket(params.newFiles) : [];
+
+  const finalItems = [...keptItems, ...newlyUploaded];
+  if (finalItems.length === 0) {
+    throw new Error("최소 1장 이상의 사진이 필요합니다.");
+  }
+
+  const { error: updateError } = await supabase
+    .from("photos")
+    .update({
+      author_name: params.authorName,
+      caption: params.caption,
+      image_url: serializeStringList(finalItems.map((item) => item.url)),
+      storage_path: serializeStringList(
+        finalItems.map((item) => item.storagePath)
+      ),
+    })
+    .eq("id", params.photoId);
+
+  if (updateError) {
+    if (newlyUploaded.length > 0) {
+      await supabase.storage
+        .from(PHOTOS_BUCKET)
+        .remove(newlyUploaded.map((item) => item.storagePath))
+        .catch(() => undefined);
+    }
+    throw updateError;
+  }
+
+  if (removedPaths.length > 0) {
+    await supabase.storage
+      .from(PHOTOS_BUCKET)
+      .remove(removedPaths)
+      .catch(() => undefined);
+  }
+
+  return fetchPhotos();
 }
 
 export async function togglePhotoLikeInSupabase(
@@ -296,10 +443,11 @@ export async function deletePhotoFromSupabase(photoId: string): Promise<boolean>
 
   if (deleteError) throw deleteError;
 
-  if (target.storage_path) {
+  const storagePaths = parseStringList(target.storage_path).filter(Boolean);
+  if (storagePaths.length > 0) {
     await supabase.storage
       .from(PHOTOS_BUCKET)
-      .remove([target.storage_path])
+      .remove(storagePaths)
       .catch(() => undefined);
   }
 

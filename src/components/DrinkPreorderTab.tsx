@@ -1,7 +1,16 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { Check, Coffee, Flame, Snowflake, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  AlertCircle,
+  Check,
+  Coffee,
+  Flame,
+  Lock,
+  Snowflake,
+  UserCheck,
+  X,
+} from "lucide-react";
 import { DRINK_MENUS, isIceOnlyMenu } from "@/lib/constants";
 import type { DrinkOrder, Temperature } from "@/lib/types";
 
@@ -18,15 +27,46 @@ interface MenuSummaryRow {
   totalCount: number;
 }
 
+const MY_PARTICIPANT_KEY = "moim_my_participant_id";
+
 export default function DrinkPreorderTab({
   orders,
   onOrdersUpdated,
 }: DrinkPreorderTabProps) {
+  const [myParticipantId, setMyParticipantId] = useState<number | null>(null);
+  const [duplicateNotice, setDuplicateNotice] = useState<string | null>(null);
   const [editingOrder, setEditingOrder] = useState<DrinkOrder | null>(null);
   const [selectedDrink, setSelectedDrink] = useState<string | null>(null);
   const [selectedTemp, setSelectedTemp] = useState<Temperature | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const saved = window.localStorage.getItem(MY_PARTICIPANT_KEY);
+    if (!saved) return;
+    const parsed = Number(saved);
+    if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 10) {
+      setMyParticipantId(parsed);
+    } else {
+      window.localStorage.removeItem(MY_PARTICIPANT_KEY);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (myParticipantId === null || typeof window === "undefined") return;
+    const myOrder = orders.find((o) => o.participantId === myParticipantId);
+    if (myOrder && !myOrder.drink) {
+      setMyParticipantId(null);
+      window.localStorage.removeItem(MY_PARTICIPANT_KEY);
+    }
+  }, [orders, myParticipantId]);
+
+  const myActiveOrder = useMemo(() => {
+    if (myParticipantId === null) return null;
+    const found = orders.find((o) => o.participantId === myParticipantId);
+    return found && found.drink ? found : null;
+  }, [orders, myParticipantId]);
 
   const summary = useMemo(() => {
     const rows: MenuSummaryRow[] = DRINK_MENUS.map((menu) => ({
@@ -68,7 +108,22 @@ export default function DrinkPreorderTab({
     };
   }, [orders]);
 
-  const openEditModal = (order: DrinkOrder) => {
+  const handleCardClick = (order: DrinkOrder) => {
+    if (myActiveOrder && myActiveOrder.participantId !== order.participantId) {
+      setDuplicateNotice(
+        `이 기기에서는 이미 '${myActiveOrder.name}'님 음료를 선택했습니다. 한 사람이 여러 음료를 중복 체크할 수 없어요. (다른 분으로 변경하려면 '${myActiveOrder.name}' 카드를 눌러 주문을 비운 뒤 선택해 주세요.)`
+      );
+      return;
+    }
+
+    if (!myActiveOrder && order.drink) {
+      setDuplicateNotice(
+        `'${order.name}'님은 이미 주문이 완료되었습니다. 본인 이름 카드를 선택해 주세요.`
+      );
+      return;
+    }
+
+    setDuplicateNotice(null);
     setEditingOrder(order);
     setSelectedDrink(order.drink);
     setSelectedTemp(order.temperature);
@@ -105,7 +160,7 @@ export default function DrinkPreorderTab({
   };
 
   const handleSave = async () => {
-    if (!editingOrder) return;
+    if (!editingOrder || isSaving) return;
 
     if (selectedDrink && !selectedTemp) {
       setErrorMessage("HOT 또는 ICE를 선택해 주세요.");
@@ -136,6 +191,20 @@ export default function DrinkPreorderTab({
         return;
       }
 
+      if (typeof window !== "undefined") {
+        if (selectedDrink) {
+          window.localStorage.setItem(
+            MY_PARTICIPANT_KEY,
+            String(editingOrder.participantId)
+          );
+          setMyParticipantId(editingOrder.participantId);
+        } else {
+          window.localStorage.removeItem(MY_PARTICIPANT_KEY);
+          setMyParticipantId(null);
+        }
+      }
+
+      setDuplicateNotice(null);
       onOrdersUpdated(data.orders);
       setEditingOrder(null);
     } catch {
@@ -274,7 +343,7 @@ export default function DrinkPreorderTab({
               참가자 명단 ({orders.length}명)
             </h2>
             <p className="text-xs text-[#73695D]">
-              카드를 눌러 음료와 HOT/ICE를 선택·수정하세요
+              본인 이름 카드를 눌러 1인 1음료를 선택하세요
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-1.5 text-[11px] font-medium">
@@ -287,10 +356,46 @@ export default function DrinkPreorderTab({
           </div>
         </div>
 
+        {/* 내 기기 선택 상태 안내 */}
+        {myActiveOrder && (
+          <div className="flex items-center gap-2 rounded-2xl border border-[#C6DBC9] bg-[#E8F1EB] px-3.5 py-2.5 text-xs text-[#244836]">
+            <UserCheck className="h-4 w-4 shrink-0 text-[#2F5D46]" />
+            <p className="leading-relaxed">
+              <span className="font-bold">
+                내 주문: {myActiveOrder.name} ({myActiveOrder.drink} ·{" "}
+                {myActiveOrder.temperature})
+              </span>{" "}
+              · 중복 방지 중 (수정하려면 본인 카드를 눌러주세요)
+            </p>
+          </div>
+        )}
+
+        {/* 중복 선택 차단 경고 */}
+        {duplicateNotice && (
+          <div className="flex items-start justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
+            <div className="flex items-start gap-2">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+              <p className="font-medium leading-relaxed">{duplicateNotice}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDuplicateNotice(null)}
+              aria-label="안내 닫기"
+              className="shrink-0 rounded-full p-0.5 text-amber-700 hover:bg-amber-100"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
         <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
           {orders.map((order) => {
             const isHot = order.temperature === "HOT" && Boolean(order.drink);
             const isIce = order.temperature === "ICE" && Boolean(order.drink);
+            const isMyOrder = myActiveOrder?.participantId === order.participantId;
+            const isLockedByOther =
+              (Boolean(myActiveOrder) && !isMyOrder) ||
+              (!myActiveOrder && Boolean(order.drink));
 
             const cardClass = isHot
               ? "border-rose-300 bg-rose-50/90 hover:border-rose-400 hover:bg-rose-50"
@@ -308,18 +413,20 @@ export default function DrinkPreorderTab({
               <button
                 key={order.participantId}
                 type="button"
-                onClick={() => openEditModal(order)}
-                className={`group flex flex-col justify-between rounded-2xl border p-3.5 text-left shadow-xs transition-all active:scale-[0.98] ${cardClass}`}
+                onClick={() => handleCardClick(order)}
+                className={`group flex flex-col justify-between rounded-2xl border p-3.5 text-left shadow-xs transition-all active:scale-[0.98] ${cardClass} ${
+                  isMyOrder ? "ring-2 ring-[#2F5D46]/60" : ""
+                } ${isLockedByOther && !order.drink ? "opacity-75" : ""}`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                <div className="flex items-center justify-between gap-1.5">
+                  <div className="flex min-w-0 items-center gap-1.5">
                     <span
-                      className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ${badgeClass}`}
+                      className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${badgeClass}`}
                     >
                       {order.participantId}
                     </span>
                     <span
-                      className={`text-base font-bold ${
+                      className={`truncate text-base font-bold ${
                         isHot
                           ? "text-red-600"
                           : isIce
@@ -332,31 +439,40 @@ export default function DrinkPreorderTab({
                   </div>
 
                   {isHot && (
-                    <span className="inline-flex items-center gap-0.5 rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-600">
+                    <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-600">
                       <Flame className="h-3 w-3" />
                       HOT
                     </span>
                   )}
                   {isIce && (
-                    <span className="inline-flex items-center gap-0.5 rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-bold text-blue-600">
+                    <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-bold text-blue-600">
                       <Snowflake className="h-3 w-3" />
                       ICE
                     </span>
                   )}
                 </div>
 
-                <div className="mt-2.5 min-h-[22px]">
+                <div className="mt-2.5 flex min-h-[22px] items-center justify-between gap-1.5">
                   {order.drink ? (
-                    <p
-                      className={`truncate text-sm font-semibold ${
-                        isHot ? "text-red-600" : "text-blue-600"
-                      }`}
-                    >
-                      {order.drink}
-                    </p>
+                    <>
+                      <p
+                        className={`truncate text-sm font-semibold ${
+                          isHot ? "text-red-600" : "text-blue-600"
+                        }`}
+                      >
+                        {order.drink}
+                      </p>
+                      {isMyOrder ? (
+                        <span className="shrink-0 rounded-full bg-[#2F5D46] px-1.5 py-0.5 text-[10px] font-bold text-[#FAF7F0]">
+                          내 주문
+                        </span>
+                      ) : (
+                        <Lock className="h-3.5 w-3.5 shrink-0 text-[#9B9082]" />
+                      )}
+                    </>
                   ) : (
                     <p className="text-xs font-medium text-[#9B9082] group-hover:text-[#3A6B52]">
-                      미선택 · 터치하여 주문
+                      {myActiveOrder ? "다른 참가자" : "미선택 · 터치하여 주문"}
                     </p>
                   )}
                 </div>
@@ -379,7 +495,7 @@ export default function DrinkPreorderTab({
             <div className="mb-4 flex items-center justify-between">
               <div>
                 <span className="text-xs font-semibold text-[#2F5D46]">
-                  참가자 #{editingOrder.participantId}
+                  참가자 #{editingOrder.participantId} · 1인 1음료 선택
                 </span>
                 <h3 className="text-lg font-bold text-[#2C2822]">
                   {editingOrder.name}님 음료 선택
@@ -397,7 +513,9 @@ export default function DrinkPreorderTab({
 
             {/* 메뉴 선택 */}
             <div className="space-y-2">
-              <p className="text-xs font-semibold text-[#665C50]">1. 메뉴 선택</p>
+              <p className="text-xs font-semibold text-[#665C50]">
+                1. 메뉴 선택 (1개만 선택 가능)
+              </p>
               <div className="grid grid-cols-2 gap-2">
                 {DRINK_MENUS.map((menu) => {
                   const active = selectedDrink === menu.name;
@@ -420,7 +538,9 @@ export default function DrinkPreorderTab({
                           </span>
                         )}
                       </div>
-                      {active && <Check className="h-4 w-4 shrink-0 text-[#2F5D46]" />}
+                      {active && (
+                        <Check className="h-4 w-4 shrink-0 text-[#2F5D46]" />
+                      )}
                     </button>
                   );
                 })}

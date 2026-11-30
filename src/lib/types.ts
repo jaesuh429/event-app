@@ -13,12 +13,18 @@ export interface DrinkOrder {
   updatedAt: string | null;
 }
 
+export interface PhotoMediaItem {
+  url: string;
+  storagePath: string;
+}
+
 export interface PhotoEntry {
   id: string;
   authorName: string;
   caption: string;
   imageUrl: string;
   storagePath: string;
+  images: PhotoMediaItem[];
   likedBy: string[];
   createdAt: string;
 }

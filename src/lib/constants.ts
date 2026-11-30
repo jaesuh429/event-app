@@ -22,6 +22,8 @@ export const DRINK_MENUS: readonly DrinkMenuItem[] = [
   { name: "솔잎차", iceOnly: false },
 ] as const;
 
+export const MAX_PHOTOS_PER_POST = 10;
+
 export function getMenuByName(name: string | null): DrinkMenuItem | undefined {
   if (!name) return undefined;
   return DRINK_MENUS.find((menu) => menu.name === name);
