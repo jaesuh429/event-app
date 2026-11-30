@@ -3,6 +3,7 @@ import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { PARTICIPANTS } from "@/lib/constants";
 import { fetchPhotos, uploadPhotoToSupabase } from "@/lib/storage";
+import { getSupabaseErrorMessage } from "@/lib/supabase";
 
 export const dynamic = "force-dynamic";
 
@@ -32,8 +33,12 @@ export async function GET() {
     return NextResponse.json({ photos });
   } catch (error) {
     console.error("Failed to read photos from Supabase:", error);
+    const errorMessage = getSupabaseErrorMessage(error);
     return NextResponse.json(
-      { error: "Supabase에서 사진 목록을 불러오지 못했습니다." },
+      {
+        error: `Supabase에서 사진 목록을 불러오지 못했습니다. (${errorMessage})`,
+        details: errorMessage,
+      },
       { status: 500 }
     );
   }
@@ -96,7 +101,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const storagePath = `photos/${Date.now()}-${crypto.randomUUID()}${validExt}`;
+    const storagePath = `${Date.now()}-${crypto.randomUUID()}${validExt}`;
     const arrayBuffer = await file.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
 
@@ -111,8 +116,12 @@ export async function POST(request: Request) {
     return NextResponse.json({ photo, photos }, { status: 201 });
   } catch (error) {
     console.error("Failed to upload photo to Supabase:", error);
+    const errorMessage = getSupabaseErrorMessage(error);
     return NextResponse.json(
-      { error: "Supabase Storage 업로드 또는 DB 저장 중 오류가 발생했습니다." },
+      {
+        error: `Supabase Storage 업로드 또는 DB 저장 중 오류가 발생했습니다. (${errorMessage})`,
+        details: errorMessage,
+      },
       { status: 500 }
     );
   }

@@ -101,26 +101,29 @@ create policy "Allow public delete photo_likes"
   to anon, authenticated
   using (true);
 
--- 5. Supabase Storage 버킷 생성 ('moim-photos', public)
+-- 5. Supabase Storage 버킷 생성 ('photos', public)
 insert into storage.buckets (id, name, public)
-values ('moim-photos', 'moim-photos', true)
+values ('photos', 'photos', true)
 on conflict (id) do update set public = true;
 
 -- Storage 객체 읽기/업로드/삭제 정책
+drop policy if exists "Allow public read photos bucket" on storage.objects;
 drop policy if exists "Allow public read moim-photos" on storage.objects;
-create policy "Allow public read moim-photos"
+create policy "Allow public read photos bucket"
   on storage.objects for select
   to anon, authenticated
-  using (bucket_id = 'moim-photos');
+  using (bucket_id = 'photos');
 
+drop policy if exists "Allow public upload photos bucket" on storage.objects;
 drop policy if exists "Allow public upload moim-photos" on storage.objects;
-create policy "Allow public upload moim-photos"
+create policy "Allow public upload photos bucket"
   on storage.objects for insert
   to anon, authenticated
-  with check (bucket_id = 'moim-photos');
+  with check (bucket_id = 'photos');
 
+drop policy if exists "Allow public delete photos bucket" on storage.objects;
 drop policy if exists "Allow public delete moim-photos" on storage.objects;
-create policy "Allow public delete moim-photos"
+create policy "Allow public delete photos bucket"
   on storage.objects for delete
   to anon, authenticated
-  using (bucket_id = 'moim-photos');
+  using (bucket_id = 'photos');

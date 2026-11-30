@@ -1,6 +1,21 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
-export const PHOTOS_BUCKET = "moim-photos";
+export const PHOTOS_BUCKET = "photos";
+
+export function getSupabaseErrorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "message" in error &&
+    typeof (error as { message: unknown }).message === "string"
+  ) {
+    return (error as { message: string }).message;
+  }
+  return String(error);
+}
 
 export function getSupabaseClient(): SupabaseClient {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
