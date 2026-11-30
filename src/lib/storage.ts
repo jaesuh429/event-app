@@ -251,17 +251,20 @@ async function uploadFilesToBucket(
   }
 }
 
-export async function uploadPhotosToSupabase(params: {
+export async function savePhotoRecordToSupabase(params: {
   authorName: string;
   caption: string;
-  files: PreparedPhotoFile[];
+  items: PhotoMediaItem[];
 }): Promise<{ photo: PhotoEntry; photos: PhotoEntry[] }> {
   const supabase = getSupabaseClient();
-  const uploaded = await uploadFilesToBucket(params.files);
 
-  const imageUrlValue = serializeStringList(uploaded.map((item) => item.url));
+  if (params.items.length === 0) {
+    throw new Error("최소 1장 이상의 사진이 필요합니다.");
+  }
+
+  const imageUrlValue = serializeStringList(params.items.map((item) => item.url));
   const storagePathValue = serializeStringList(
-    uploaded.map((item) => item.storagePath)
+    params.items.map((item) => item.storagePath)
   );
 
   const { data: inserted, error: insertError } = await supabase
@@ -278,7 +281,7 @@ export async function uploadPhotosToSupabase(params: {
   if (insertError) {
     await supabase.storage
       .from(PHOTOS_BUCKET)
-      .remove(uploaded.map((item) => item.storagePath))
+      .remove(params.items.map((item) => item.storagePath).filter(Boolean))
       .catch(() => undefined);
     throw insertError;
   }
@@ -289,12 +292,26 @@ export async function uploadPhotosToSupabase(params: {
   return { photo, photos };
 }
 
+export async function uploadPhotosToSupabase(params: {
+  authorName: string;
+  caption: string;
+  files: PreparedPhotoFile[];
+}): Promise<{ photo: PhotoEntry; photos: PhotoEntry[] }> {
+  const uploaded = await uploadFilesToBucket(params.files);
+  return savePhotoRecordToSupabase({
+    authorName: params.authorName,
+    caption: params.caption,
+    items: uploaded,
+  });
+}
+
 export async function updatePhotoInSupabase(params: {
   photoId: string;
   authorName: string;
   caption: string;
   keptStoragePaths: string[];
-  newFiles: PreparedPhotoFile[];
+  newFiles?: PreparedPhotoFile[];
+  newUploadedItems?: PhotoMediaItem[];
 }): Promise<PhotoEntry[] | null> {
   const supabase = getSupabaseClient();
 
@@ -328,7 +345,11 @@ export async function updatePhotoInSupabase(params: {
     .filter(Boolean);
 
   const newlyUploaded =
-    params.newFiles.length > 0 ? await uploadFilesToBucket(params.newFiles) : [];
+    params.newUploadedItems && params.newUploadedItems.length > 0
+      ? params.newUploadedItems
+      : params.newFiles && params.newFiles.length > 0
+      ? await uploadFilesToBucket(params.newFiles)
+      : [];
 
   const finalItems = [...keptItems, ...newlyUploaded];
   if (finalItems.length === 0) {

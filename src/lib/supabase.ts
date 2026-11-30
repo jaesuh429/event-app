@@ -17,6 +17,14 @@ export function getSupabaseErrorMessage(error: unknown): string {
   return String(error);
 }
 
+export function isValidSupabasePhotoUrl(url: string): boolean {
+  const baseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (baseUrl) {
+    return url.startsWith(`${baseUrl}/storage/v1/object/public/${PHOTOS_BUCKET}/`);
+  }
+  return url.startsWith("https://");
+}
+
 export function getSupabaseClient(): SupabaseClient {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseKey =

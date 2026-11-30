@@ -1,13 +1,37 @@
 import { NextResponse } from "next/server";
-import { PARTICIPANTS } from "@/lib/constants";
-import { MAX_PHOTOS_PER_POST, preparePhotoFiles } from "@/lib/photo-upload";
+import { MAX_PHOTOS_PER_POST, PARTICIPANTS } from "@/lib/constants";
+import { preparePhotoFiles } from "@/lib/photo-upload";
 import {
   deletePhotoFromSupabase,
   updatePhotoInSupabase,
 } from "@/lib/storage";
-import { getSupabaseErrorMessage } from "@/lib/supabase";
+import {
+  getSupabaseErrorMessage,
+  isValidSupabasePhotoUrl,
+} from "@/lib/supabase";
+import type { PhotoMediaItem } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
+
+function parseStringArray(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(
+    (item): item is string => typeof item === "string" && item.length > 0
+  );
+}
+
+function parseMediaItems(raw: unknown): PhotoMediaItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(
+    (item): item is PhotoMediaItem =>
+      typeof item === "object" &&
+      item !== null &&
+      typeof (item as PhotoMediaItem).url === "string" &&
+      isValidSupabasePhotoUrl((item as PhotoMediaItem).url) &&
+      typeof (item as PhotoMediaItem).storagePath === "string" &&
+      (item as PhotoMediaItem).storagePath.length > 0
+  );
+}
 
 export async function PATCH(
   request: Request,
@@ -15,29 +39,45 @@ export async function PATCH(
 ) {
   try {
     const { id } = await context.params;
-    const formData = await request.formData();
-    const authorName = String(formData.get("authorName") ?? "").trim();
-    const caption = String(formData.get("caption") ?? "").trim();
-    const keptRaw = String(formData.get("keptStoragePaths") ?? "[]");
+    const contentType = request.headers.get("content-type") ?? "";
 
+    let authorName = "";
+    let caption = "";
     let keptStoragePaths: string[] = [];
-    try {
-      const parsed = JSON.parse(keptRaw) as unknown;
-      if (Array.isArray(parsed)) {
-        keptStoragePaths = parsed.filter(
-          (item): item is string => typeof item === "string" && item.length > 0
+    let newUploadedItems: PhotoMediaItem[] = [];
+    let newRawFiles: File[] = [];
+
+    if (contentType.includes("application/json")) {
+      const body = (await request.json()) as {
+        authorName?: unknown;
+        caption?: unknown;
+        keptStoragePaths?: unknown;
+        newItems?: unknown;
+      };
+      authorName =
+        typeof body.authorName === "string" ? body.authorName.trim() : "";
+      caption = typeof body.caption === "string" ? body.caption.trim() : "";
+      keptStoragePaths = parseStringArray(body.keptStoragePaths);
+      newUploadedItems = parseMediaItems(body.newItems);
+    } else {
+      const formData = await request.formData();
+      authorName = String(formData.get("authorName") ?? "").trim();
+      caption = String(formData.get("caption") ?? "").trim();
+      const keptRaw = String(formData.get("keptStoragePaths") ?? "[]");
+
+      try {
+        keptStoragePaths = parseStringArray(JSON.parse(keptRaw) as unknown);
+      } catch {
+        return NextResponse.json(
+          { error: "유지할 사진 목록 형식이 올바르지 않습니다." },
+          { status: 400 }
         );
       }
-    } catch {
-      return NextResponse.json(
-        { error: "유지할 사진 목록 형식이 올바르지 않습니다." },
-        { status: 400 }
-      );
-    }
 
-    const newRawFiles = formData
-      .getAll("files")
-      .filter((item): item is File => item instanceof File && item.size > 0);
+      newRawFiles = formData
+        .getAll("files")
+        .filter((item): item is File => item instanceof File && item.size > 0);
+    }
 
     if (!PARTICIPANTS.includes(authorName)) {
       return NextResponse.json(
@@ -60,7 +100,8 @@ export async function PATCH(
       );
     }
 
-    const totalCount = keptStoragePaths.length + newRawFiles.length;
+    const totalCount =
+      keptStoragePaths.length + newUploadedItems.length + newRawFiles.length;
     if (totalCount === 0) {
       return NextResponse.json(
         { error: "최소 1장 이상의 사진이 필요합니다." },
@@ -77,7 +118,8 @@ export async function PATCH(
       );
     }
 
-    const prepared = await preparePhotoFiles(newRawFiles);
+    const prepared =
+      newRawFiles.length > 0 ? await preparePhotoFiles(newRawFiles) : { files: [] };
     if (prepared.error || !prepared.files) {
       return NextResponse.json(
         { error: prepared.error ?? "사진 파일 형식을 확인해 주세요." },
@@ -91,6 +133,7 @@ export async function PATCH(
       caption,
       keptStoragePaths,
       newFiles: prepared.files,
+      newUploadedItems,
     });
 
     if (!photos) {

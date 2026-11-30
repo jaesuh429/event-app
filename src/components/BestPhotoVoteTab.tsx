@@ -14,6 +14,11 @@ import {
   X,
 } from "lucide-react";
 import { MAX_PHOTOS_PER_POST, PARTICIPANTS } from "@/lib/constants";
+import {
+  isAcceptedImageFile,
+  parseApiJson,
+  uploadFilesDirectlyToSupabase,
+} from "@/lib/client-upload";
 import type { PhotoEntry, PhotoMediaItem } from "@/lib/types";
 
 interface BestPhotoVoteTabProps {
@@ -153,7 +158,7 @@ export default function BestPhotoVoteTab({
     }
     if (picked.length === 0) return;
 
-    const imageFiles = picked.filter((file) => file.type.startsWith("image/"));
+    const imageFiles = picked.filter(isAcceptedImageFile);
     if (imageFiles.length < picked.length) {
       setFormError("이미지 파일(JPG, PNG, WEBP 등)만 업로드할 수 있습니다.");
     }
@@ -210,22 +215,24 @@ export default function BestPhotoVoteTab({
 
     setIsSubmitting(true);
     try {
-      const formData = new FormData();
-      formData.append("authorName", authorName);
-      formData.append("caption", caption.trim());
-      for (const item of selectedFiles) {
-        formData.append("files", item.file);
-      }
+      const uploadedItems = await uploadFilesDirectlyToSupabase(
+        selectedFiles.map((item) => item.file)
+      );
 
       const response = await fetch("/api/photos", {
         method: "POST",
-        body: formData,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          authorName,
+          caption: caption.trim(),
+          items: uploadedItems,
+        }),
       });
 
-      const data = (await response.json()) as {
+      const data = await parseApiJson<{
         photos?: PhotoEntry[];
         error?: string;
-      };
+      }>(response);
 
       if (!response.ok || !data.photos) {
         setFormError(data.error ?? "사진 등록에 실패했습니다.");
@@ -235,8 +242,9 @@ export default function BestPhotoVoteTab({
       onPhotosUpdated(data.photos);
       setCaption("");
       clearSelectedFiles();
-    } catch {
-      setFormError("업로드 중 네트워크 오류가 발생했습니다.");
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      setFormError(`업로드 중 오류가 발생했습니다. (${detail})`);
     } finally {
       setIsSubmitting(false);
     }
@@ -273,7 +281,7 @@ export default function BestPhotoVoteTab({
     }
     if (picked.length === 0) return;
 
-    const imageFiles = picked.filter((file) => file.type.startsWith("image/"));
+    const imageFiles = picked.filter(isAcceptedImageFile);
     if (imageFiles.length < picked.length) {
       setEditError("이미지 파일(JPG, PNG, WEBP 등)만 추가할 수 있습니다.");
     }
@@ -333,28 +341,30 @@ export default function BestPhotoVoteTab({
 
     setIsUpdating(true);
     try {
-      const formData = new FormData();
-      formData.append("authorName", editAuthorName);
-      formData.append("caption", editCaption.trim());
-      formData.append(
-        "keptStoragePaths",
-        JSON.stringify(
-          editKeptImages.map((img) => img.storagePath || img.url)
-        )
-      );
-      for (const item of editNewFiles) {
-        formData.append("files", item.file);
-      }
+      const newItems =
+        editNewFiles.length > 0
+          ? await uploadFilesDirectlyToSupabase(
+              editNewFiles.map((item) => item.file)
+            )
+          : [];
 
       const response = await fetch(`/api/photos/${editingPhoto.id}`, {
         method: "PATCH",
-        body: formData,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          authorName: editAuthorName,
+          caption: editCaption.trim(),
+          keptStoragePaths: editKeptImages.map(
+            (img) => img.storagePath || img.url
+          ),
+          newItems,
+        }),
       });
 
-      const data = (await response.json()) as {
+      const data = await parseApiJson<{
         photos?: PhotoEntry[];
         error?: string;
-      };
+      }>(response);
 
       if (!response.ok || !data.photos) {
         setEditError(data.error ?? "사진글 수정에 실패했습니다.");
@@ -367,8 +377,9 @@ export default function BestPhotoVoteTab({
       }
       setEditNewFiles([]);
       setEditingPhoto(null);
-    } catch {
-      setEditError("수정 중 네트워크 오류가 발생했습니다.");
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      setEditError(`수정 중 오류가 발생했습니다. (${detail})`);
     } finally {
       setIsUpdating(false);
     }

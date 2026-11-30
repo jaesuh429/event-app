@@ -1,10 +1,44 @@
 import { NextResponse } from "next/server";
-import { PARTICIPANTS } from "@/lib/constants";
+import { MAX_PHOTOS_PER_POST, PARTICIPANTS } from "@/lib/constants";
 import { preparePhotoFiles } from "@/lib/photo-upload";
-import { fetchPhotos, uploadPhotosToSupabase } from "@/lib/storage";
-import { getSupabaseErrorMessage } from "@/lib/supabase";
+import {
+  fetchPhotos,
+  savePhotoRecordToSupabase,
+  uploadPhotosToSupabase,
+} from "@/lib/storage";
+import {
+  getSupabaseErrorMessage,
+  isValidSupabasePhotoUrl,
+} from "@/lib/supabase";
+import type { PhotoMediaItem } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
+
+function validatePostFields(authorName: string, caption: string): string | null {
+  if (!PARTICIPANTS.includes(authorName)) {
+    return "참가자 이름을 선택해 주세요.";
+  }
+  if (!caption) {
+    return "짧은 사진 소개글을 입력해 주세요.";
+  }
+  if (caption.length > 120) {
+    return "소개글은 120자 이내로 입력해 주세요.";
+  }
+  return null;
+}
+
+function parseMediaItems(raw: unknown): PhotoMediaItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(
+    (item): item is PhotoMediaItem =>
+      typeof item === "object" &&
+      item !== null &&
+      typeof (item as PhotoMediaItem).url === "string" &&
+      isValidSupabasePhotoUrl((item as PhotoMediaItem).url) &&
+      typeof (item as PhotoMediaItem).storagePath === "string" &&
+      (item as PhotoMediaItem).storagePath.length > 0
+  );
+}
 
 export async function GET() {
   try {
@@ -25,6 +59,47 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
+    const contentType = request.headers.get("content-type") ?? "";
+
+    if (contentType.includes("application/json")) {
+      const body = (await request.json()) as {
+        authorName?: unknown;
+        caption?: unknown;
+        items?: unknown;
+      };
+      const authorName =
+        typeof body.authorName === "string" ? body.authorName.trim() : "";
+      const caption =
+        typeof body.caption === "string" ? body.caption.trim() : "";
+
+      const validationError = validatePostFields(authorName, caption);
+      if (validationError) {
+        return NextResponse.json({ error: validationError }, { status: 400 });
+      }
+
+      const items = parseMediaItems(body.items);
+      if (items.length === 0) {
+        return NextResponse.json(
+          { error: "업로드된 사진 정보가 올바르지 않습니다." },
+          { status: 400 }
+        );
+      }
+      if (items.length > MAX_PHOTOS_PER_POST) {
+        return NextResponse.json(
+          { error: `사진은 최대 ${MAX_PHOTOS_PER_POST}장까지 등록할 수 있습니다.` },
+          { status: 400 }
+        );
+      }
+
+      const { photo, photos } = await savePhotoRecordToSupabase({
+        authorName,
+        caption,
+        items,
+      });
+
+      return NextResponse.json({ photo, photos }, { status: 201 });
+    }
+
     const formData = await request.formData();
     const authorName = String(formData.get("authorName") ?? "").trim();
     const caption = String(formData.get("caption") ?? "").trim();
@@ -34,25 +109,9 @@ export async function POST(request: Request) {
       ...formData.getAll("file"),
     ].filter((item): item is File => item instanceof File && item.size > 0);
 
-    if (!PARTICIPANTS.includes(authorName)) {
-      return NextResponse.json(
-        { error: "참가자 이름을 선택해 주세요." },
-        { status: 400 }
-      );
-    }
-
-    if (!caption) {
-      return NextResponse.json(
-        { error: "짧은 사진 소개글을 입력해 주세요." },
-        { status: 400 }
-      );
-    }
-
-    if (caption.length > 120) {
-      return NextResponse.json(
-        { error: "소개글은 120자 이내로 입력해 주세요." },
-        { status: 400 }
-      );
+    const validationError = validatePostFields(authorName, caption);
+    if (validationError) {
+      return NextResponse.json({ error: validationError }, { status: 400 });
     }
 
     if (rawFiles.length === 0) {
